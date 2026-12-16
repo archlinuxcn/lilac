@@ -219,36 +219,34 @@ def call_worker(
   if ua := repo.user_agent:
     input['user_agent'] = ua
 
-  fd, resultpath = tempfile.mkstemp(prefix=f'{pkgbase}-', suffix='.lilac')
-  os.close(fd)
-  input['result'] = resultpath
-  input_bytes = json.dumps(input).encode()
-  logger.debug('worker input: %r', input_bytes)
+  with tempfile.NamedTemporaryFile(
+    prefix=f'{pkgbase}-', suffix='.lilac', delete_on_close = False,
+  ) as f:
+    input['result'] = f.name
+    input_bytes = json.dumps(input).encode()
+    logger.debug('worker input: %r', input_bytes)
 
-  cmd = workerman.get_worker_cmd(pkgbase)
-  if systemd.available():
-    _call_cmd = _call_cmd_systemd
-  else:
-    _call_cmd = _call_cmd_subprocess
-  name = f'lilac-worker-{workerman.name}-{worker_no}'
-  rusage, timedout = _call_cmd(
-    name, cmd, logfile, pkgdir, deadline,
-    input_bytes, packager,
-  )
+    cmd = workerman.get_worker_cmd(pkgbase)
+    if systemd.available():
+      _call_cmd = _call_cmd_systemd
+    else:
+      _call_cmd = _call_cmd_subprocess
+    name = f'lilac-worker-{workerman.name}-{worker_no}'
+    rusage, timedout = _call_cmd(
+      name, cmd, logfile, pkgdir, deadline,
+      input_bytes, packager,
+    )
 
-  try:
-    with open(resultpath) as f:
+    try:
+      f.seek(0)
       r = json.load(f)
-    logger.debug('received from worker: %r', r)
-  except json.decoder.JSONDecodeError:
-    r = {
-      'status': 'failed',
-      'msg': 'worker did not return a proper result!',
-      'version': None,
-    }
-  finally:
-    with suppress(FileNotFoundError):
-      os.unlink(resultpath)
+      logger.debug('received from worker: %r', r)
+    except json.decoder.JSONDecodeError:
+      r = {
+        'status': 'failed',
+        'msg': 'worker did not return a proper result!',
+        'version': None,
+      }
 
   st = r['status']
 
@@ -330,7 +328,7 @@ def _call_cmd_systemd(
   packager: str,
 ) -> tuple[RUsage, bool]:
   '''run cmd with systemd-run and collect resource usage'''
-  systemd.start_cmd(
+  with systemd.start_cmd(
     name,
     cmd,
     input = input,
@@ -341,7 +339,5 @@ def _call_cmd_systemd(
       'MAKEFLAGS': os.environ.get('MAKEFLAGS', ''),
       'PACKAGER': packager,
     },
-  )
-
-  return systemd.poll_rusage(name, deadline)
-
+  ):
+    return systemd.poll_rusage(name, deadline)

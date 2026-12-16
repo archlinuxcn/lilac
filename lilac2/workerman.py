@@ -334,11 +334,15 @@ class RemoteWorkerManager(WorkerManager):
     p.wait()
 
     try:
-      sshcmd = self.get_sshcmd_prefix() + ['cat', resultpath]
+      sshcmd = self.get_sshcmd_prefix() + [f'cat {resultpath}; rm -f {resultpath}']
       out = subprocess.check_output(sshcmd, text=True)
       r = json.loads(out)
       return r
     finally:
+      try:
+        os.unlink(resultpath)
+      except Exception:
+        pass
       if e:
         raise e
 

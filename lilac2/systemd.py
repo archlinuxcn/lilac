@@ -6,6 +6,7 @@ import time
 import logging
 import threading
 import tempfile
+import contextlib
 
 from .typing import Cmd, RUsage, PathLike
 
@@ -90,13 +91,14 @@ def _read_service_int_properties(name: str, properties: dict[str, Optional[int]]
         # [not set]
         pass
 
+@contextlib.contextmanager
 def start_cmd(
   name: str, cmd: Cmd,
   setenv: dict[str, str] = {},
   input: bytes = b'',
   logfile: Optional[PathLike] = None,
   **kwargs: Any, # can't use P.kwargs here because there is no place for P.args
-) -> None:
+) -> Generator[None, None, None]:
   if logfile is None:
     pid = os.getpid()
     output = f'/proc/{pid}/fd/1'
@@ -127,6 +129,16 @@ def start_cmd(
   cmd_s = cmd_s + cmd_setenv + ['--'] + cmd # type: ignore
   logger.debug('running %s', subprocess.list2cmdline(cmd_s))
   subprocess.check_call(cmd_s, **kwargs)
+
+  try:
+    yield
+  finally:
+    if input:
+      try:
+        os.unlink(inputpath)
+      except Exception as e:
+        logger.warning(
+          'error deleting worker input file %s: %r', inputpath, e)
 
 def _get_service_info(name: str) -> tuple[int, str, str]:
   '''return pid and control group path'''

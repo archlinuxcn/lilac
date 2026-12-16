@@ -27,31 +27,31 @@ def main() -> None:
     '-m', 'lilac2.worker',
   ] + sys.argv[1:]
 
-  fd, resultpath = tempfile.mkstemp(prefix='remoterunner-', suffix='.lilac')
-  os.close(fd)
-  input['result'] = resultpath
+  with tempfile.NamedTemporaryFile(
+    prefix='remoterunner-', suffix='.lilac', delete_on_close = False,
+  ) as f:
+    input['result'] = f.name
 
-  setenv = input.pop('setenv')
-  if v := os.environ.get('MAKEFLAGS'):
-    setenv['MAKEFLAGS'] = v
-  else:
-    cores = os.process_cpu_count()
-    if cores is not None:
-      setenv['MAKEFLAGS'] = '-j{0}'.format(cores)
+    setenv = input.pop('setenv')
+    if v := os.environ.get('MAKEFLAGS'):
+      setenv['MAKEFLAGS'] = v
+    else:
+      cores = os.process_cpu_count()
+      if cores is not None:
+        setenv['MAKEFLAGS'] = '-j{0}'.format(cores)
 
-  systemd.start_cmd(
-    name,
-    cmd,
-    cwd = input.pop('pkgdir'),
-    setenv = setenv,
-    input = json.dumps(input).encode(),
-  )
+    with systemd.start_cmd(
+      name,
+      cmd,
+      cwd = input.pop('pkgdir'),
+      setenv = setenv,
+      input = json.dumps(input).encode(),
+    ):
+      rusage, _ = systemd.poll_rusage(name, deadline, worker_no=worker_no)
 
-  rusage, _ = systemd.poll_rusage(name, deadline, worker_no=worker_no)
-
-  with open(resultpath, 'rb') as f:
+    f.seek(0)
     r = json.load(f)
-  r['rusage'] = rusage
+    r['rusage'] = rusage
 
   with open(myresultpath, 'w') as f2:
     json.dump(r, f2)
